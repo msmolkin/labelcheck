@@ -7,6 +7,11 @@ per label plus the specific reason, usually in about three seconds each.
 
 **Live demo:** https://labelcheck.apps.smolkin.org
 
+The interface is available in 23 languages, including Arabic, Hebrew, Traditional
+Chinese (Taiwan), and Burmese. Use the language control on the page, or open a locale
+path such as `/ar/` or `/zh-Hant/`. The U.S. statutory warning itself stays in English:
+TTB rules require the exact `GOVERNMENT WARNING:` wording on the physical label.
+
 Click "Load sample batch" on that page and you'll see results streaming in within a few
 seconds. The samples cover the whole range: compliant labels, a title-case "Government
 Warning" (rejected), missing bold, a reworded statement, a missing clause, blurry and

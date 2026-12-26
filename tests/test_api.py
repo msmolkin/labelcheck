@@ -322,3 +322,33 @@ def test_the_security_headers_are_on_every_response(client):
         assert response.headers["referrer-policy"] == "no-referrer"
         assert "geolocation=()" in response.headers["permissions-policy"]
     assert "set-cookie" not in {k.lower() for k in client.get("/").headers}
+
+
+def test_locale_routes_and_discoverability_endpoints(client):
+    home = client.get("/")
+    assert home.status == 200
+    assert "hreflang" in home.text
+    assert "GOVERNMENT WARNING:" in home.text
+    for path in (
+        "/ar/",
+        "/he/",
+        "/zh-Hant/",
+        "/my/",
+        "/llms.txt",
+        "/index.json",
+        "/sitemap.xml",
+        "/i18n/ar.json",
+    ):
+        response = client.get(path)
+        assert response.status == 200, path
+    arabic = client.get("/ar/")
+    assert 'dir="rtl"' in arabic.text
+    assert "hreflang" in arabic.text
+    llms = client.get("/llms.txt")
+    assert "GOVERNMENT WARNING:" in llms.text
+    index = client.get("/index.json").json()
+    assert len(index["locales"]) == 23
+    sitemap = client.get("/sitemap.xml")
+    assert 'hreflang="x-default"' in sitemap.text
+    redirected = client.get("/ar")
+    assert redirected.status in (200, 307, 308)

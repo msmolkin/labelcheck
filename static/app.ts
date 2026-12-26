@@ -71,32 +71,54 @@ interface ResultsResponse {
   results: ImageResult[];
 }
 
-const VERDICTS: Record<Verdict, { word: string; shape: string; cls: string }> = {
-  green: { word: "PASS", shape: "●", cls: "v-green" },
-  amber: { word: "NEEDS REVIEW", shape: "▲", cls: "v-amber" },
-  red: { word: "FAIL", shape: "■", cls: "v-red" },
-  error: { word: "COULD NOT CHECK", shape: "✕", cls: "v-error" },
+const VERDICT_STYLE: Record<Verdict, { key: string; shape: string; cls: string }> = {
+  green: { key: "verdict_pass", shape: "●", cls: "v-green" },
+  amber: { key: "verdict_review", shape: "▲", cls: "v-amber" },
+  red: { key: "verdict_fail", shape: "■", cls: "v-red" },
+  error: { key: "verdict_error", shape: "✕", cls: "v-error" },
 };
 
-const CHECK_LABELS: Record<string, string> = {
-  warning_present: "Warning present",
-  warning_text: "Warning text",
-  warning_case: "Capitals",
-  warning_bold: "Bold",
-  brand: "Brand",
-  class_type: "Class/type",
-  alcohol_content: "Alcohol content",
-  net_contents: "Net contents",
+const CHECK_KEYS: Record<string, string> = {
+  warning_present: "check_warning_present",
+  warning_text: "check_warning_text",
+  warning_case: "check_warning_case",
+  warning_bold: "check_warning_bold",
+  brand: "check_brand",
+  class_type: "check_class_type",
+  alcohol_content: "check_alcohol_content",
+  net_contents: "check_net_contents",
 };
 
 const DIFF_LEGEND: [string, string][] = [
-  ["equal", "read as written"],
-  ["noise", "character noise, treated as a match"],
-  ["suspect", "one letter off — confirm against the image"],
-  ["substituted", "different word on the label"],
-  ["missing", "required word not found"],
-  ["extra", "extra word inside the statement"],
+  ["equal", "diff_equal"],
+  ["noise", "diff_noise"],
+  ["suspect", "diff_suspect"],
+  ["substituted", "diff_substituted"],
+  ["missing", "diff_missing"],
+  ["extra", "diff_extra"],
 ];
+
+let I18N: Record<string, string> = {};
+
+function t(key: string, vars?: Record<string, string | number>): string {
+  let text = I18N[key] ?? key;
+  if (vars) {
+    for (const [name, value] of Object.entries(vars)) {
+      text = text.split(`{${name}}`).join(String(value));
+    }
+  }
+  return text;
+}
+
+function verdictWord(verdict: Verdict): string {
+  return t(VERDICT_STYLE[verdict].key);
+}
+
+function isolateLtr(text: string): HTMLElement {
+  const node = tag("bdi", "ltr-isolate", text);
+  node.setAttribute("dir", "ltr");
+  return node;
+}
 
 class HttpError extends Error {
   constructor(
@@ -128,7 +150,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 function seconds(ms: number): string {
-  return `${(ms / 1000).toFixed(1)} s`;
+  return t("seconds", { n: (ms / 1000).toFixed(1) });
 }
 
 /** Server-derived text is always written with textContent, never innerHTML. */
@@ -146,7 +168,7 @@ async function readError(res: Response): Promise<string> {
   } catch {
     /* fall through to the status line */
   }
-  return `The server returned ${res.status}.`;
+  return t("server_status", { status: res.status });
 }
 
 async function getJSON<T>(url: string): Promise<T> {
@@ -199,10 +221,10 @@ function setSelectedImages(files: File[]): void {
   const summary = el("file-summary");
   summary.textContent =
     files.length === 0
-      ? "No images chosen yet."
+      ? t("no_images")
       : files.length === 1
-        ? `1 image chosen: ${files[0].name}`
-        : `${files.length} images chosen.`;
+        ? t("one_image", { name: files[0].name })
+        : t("n_images", { n: files.length });
   (el("start-button") as HTMLButtonElement).disabled = files.length === 0;
 }
 
@@ -214,8 +236,8 @@ function wireFileInputs(): void {
   records.addEventListener("change", () => {
     recordsFile = records.files && records.files.length > 0 ? records.files[0] : null;
     el("records-summary").textContent = recordsFile
-      ? `Records file: ${recordsFile.name}`
-      : "No records file chosen.";
+      ? t("records_file", { name: recordsFile.name })
+      : t("no_records");
   });
 
   // Drag-and-drop is an addition to the file input, never a replacement for it.
@@ -301,7 +323,7 @@ async function uploadAll(id: string, files: File[]): Promise<void> {
         accepted += 1;
         addPendingRow(uploaded.image_id, uploaded.filename || file.name);
       } catch (err) {
-        addFailedRow(file.name, err instanceof Error ? err.message : "Upload failed.");
+        addFailedRow(file.name, err instanceof Error ? err.message : t("upload_failed"));
       }
     }
   };
@@ -351,7 +373,7 @@ async function loadSampleBatch(size: number): Promise<void> {
     uploadsFinished = true;
     beginBatch(batch.batch_id, size);
   } catch (err) {
-    showError(err instanceof Error ? err.message : "Could not load the sample batch.");
+    showError(err instanceof Error ? err.message : t("sample_failed"));
   } finally {
     setBusy(false);
   }
@@ -377,12 +399,12 @@ async function poll(): Promise<void> {
       // The batch was purged (results are deleted every hour). Start clean.
       localStorage.removeItem(BATCH_STORAGE_KEY);
       batchId = null;
-      showError("That batch has been deleted. Uploads are kept for one hour.");
+      showError(t("batch_gone"));
       return;
     }
     pollFailures += 1;
     if (pollFailures >= POLL_FAILURES_BEFORE_STOP) {
-      showError("Lost contact with the server. Reload the page to pick the batch back up.");
+      showError(t("lost_contact"));
       return;
     }
     schedulePoll(POLL_IDLE_MS);
@@ -404,7 +426,7 @@ async function poll(): Promise<void> {
   // A batch that was abandoned mid-upload (the tab was closed before it was closed on the
   // server) never reports done. Stop rather than poll an idle batch for ever.
   if (idlePolls >= IDLE_POLLS_BEFORE_STOP) {
-    el("progress-eta").textContent = "Checking paused — reload the page to resume.";
+    el("progress-eta").textContent = t("checking_paused");
     return;
   }
   schedulePoll(working ? POLL_ACTIVE_MS : POLL_IDLE_MS);
@@ -417,18 +439,25 @@ function updateProgress(res: ResultsResponse): void {
   const bar = el<HTMLProgressElement>("progress-bar");
   bar.max = Math.max(total, 1);
   bar.value = finished;
-  el("progress-text").textContent =
-    `${finished} of ${total} checked · ${c.amber} need review · ${c.red} rejected`;
+  el("progress-text").textContent = t("progress_line", {
+    finished,
+    total,
+    amber: c.amber,
+    red: c.red,
+  });
   const remaining = Math.max(total - finished, 0);
   el("progress-eta").textContent =
     res.done && uploadsFinished
-      ? "Finished."
+      ? t("finished")
       : remaining > 0 && res.timing.median_ms > 0
-        ? `About ${seconds(remaining * res.timing.median_ms)} remaining.`
+        ? t("remaining", { time: seconds(remaining * res.timing.median_ms) })
         : "";
   el("timing-footer").textContent = finished
-    ? `median ${seconds(res.timing.median_ms)} · slowest ${seconds(res.timing.max_ms)} ·` +
-      ` ${finished} checked`
+    ? t("timing_footer", {
+        median: seconds(res.timing.median_ms),
+        max: seconds(res.timing.max_ms),
+        n: finished,
+      })
     : "";
 }
 
@@ -444,21 +473,24 @@ function verdictOf(result: ImageResult): Verdict {
 
 function verdictCell(verdict: Verdict, low: boolean, agent?: string | null): HTMLElement {
   const cell = tag("td");
-  cell.setAttribute("data-label", "Result");
-  const style = VERDICTS[verdict];
+  cell.setAttribute("data-label", t("col_result"));
+  const style = VERDICT_STYLE[verdict];
   const wrap = tag("span", `verdict ${style.cls}`);
   const shape = tag("span", "shape", style.shape);
   shape.setAttribute("aria-hidden", "true");
-  wrap.append(shape, tag("span", undefined, style.word));
+  wrap.append(shape, tag("span", undefined, verdictWord(verdict)));
   cell.append(wrap);
-  if (low) cell.append(tag("span", "low-confidence", "checked in reduced mode"));
-  if (agent) cell.append(tag("span", "sub", `agent: ${agent}`));
+  if (low) cell.append(tag("span", "low-confidence", t("low_confidence")));
+  if (agent) {
+    const decision = agent === "approved" ? t("agent_approved") : agent === "rejected" ? t("agent_rejected") : agent;
+    cell.append(tag("span", "sub", t("agent_decision", { decision })));
+  }
   return cell;
 }
 
 function chipsCell(result: ImageResult): HTMLElement {
   const cell = tag("td");
-  cell.setAttribute("data-label", "Checks");
+  cell.setAttribute("data-label", t("col_checks"));
   if (result.error) {
     cell.append(tag("span", "sub", result.error));
     return cell;
@@ -468,14 +500,15 @@ function chipsCell(result: ImageResult): HTMLElement {
     if (check.state === "na") continue;
     const verdict: Verdict =
       check.state === "green" ? "green" : check.state === "red" ? "red" : "amber";
-    const style = VERDICTS[verdict];
+    const style = VERDICT_STYLE[verdict];
     // Shape and (for screen readers) the word carry the state, so the chips stay
     // readable without colour.
     const chip = tag("span", `chip ${style.cls}`);
     const shape = tag("span", undefined, `${style.shape} `);
     shape.setAttribute("aria-hidden", "true");
-    chip.append(shape, tag("span", undefined, CHECK_LABELS[check.id] ?? check.id));
-    chip.append(tag("span", "visually-hidden", `: ${style.word}`));
+    const checkKey = CHECK_KEYS[check.id];
+    chip.append(shape, tag("span", undefined, checkKey ? t(checkKey) : check.id));
+    chip.append(tag("span", "visually-hidden", `: ${verdictWord(verdict)}`));
     wrap.append(chip);
   }
   cell.append(wrap);
@@ -489,22 +522,23 @@ function buildRow(imageId: string, filename: string, result?: ImageResult): HTML
   const thumb = document.createElement("img");
   thumb.className = "thumb";
   thumb.src = `/api/images/${imageId}/crop/full`;
-  thumb.alt = `Label image ${filename}`;
+  thumb.alt = t("label_image_alt", { filename });
   thumb.loading = "lazy";
   thumbCell.append(thumb);
 
-  const nameCell = tag("td", "filename", filename);
-  nameCell.setAttribute("data-label", "File");
+  const nameCell = tag("td", "filename");
+  nameCell.append(isolateLtr(filename));
+  nameCell.setAttribute("data-label", t("col_file"));
   if (result?.record_id) {
-    nameCell.append(tag("span", "sub", `record ${result.record_id}`));
+    nameCell.append(tag("span", "sub", t("record_id", { id: result.record_id })));
   }
 
   const timeCell = tag("td", "cell-time", result ? seconds(result.processing_ms) : "—");
-  timeCell.setAttribute("data-label", "Time");
+  timeCell.setAttribute("data-label", t("col_time"));
 
   const actionCell = tag("td");
   if (result) {
-    const button = tag("button", "button button-secondary", "Review") as HTMLButtonElement;
+    const button = tag("button", "button button-secondary", t("review")) as HTMLButtonElement;
     button.type = "button";
     button.addEventListener("click", () => openReview(imageId));
     actionCell.append(button);
@@ -520,8 +554,8 @@ function buildRow(imageId: string, filename: string, result?: ImageResult): HTML
       actionCell,
     );
   } else {
-    const pending = tag("td", undefined, "Checking…");
-    pending.setAttribute("data-label", "Result");
+    const pending = tag("td", undefined, t("checking"));
+    pending.setAttribute("data-label", t("col_result"));
     row.append(thumbCell, nameCell, pending, tag("td"), timeCell, actionCell);
   }
   return row;
@@ -546,10 +580,11 @@ const failedRows: HTMLTableRowElement[] = [];
 
 function addFailedRow(filename: string, message: string): void {
   const row = document.createElement("tr");
-  const nameCell = tag("td", "filename", filename);
-  nameCell.setAttribute("data-label", "File");
+  const nameCell = tag("td", "filename");
+  nameCell.append(isolateLtr(filename));
+  nameCell.setAttribute("data-label", t("col_file"));
   const detail = tag("td", undefined, message);
-  detail.setAttribute("data-label", "Detail");
+  detail.setAttribute("data-label", t("col_detail"));
   row.append(tag("td"), nameCell, verdictCell("error", false), detail, tag("td"), tag("td"));
   el("results-body").append(row);
   failedRows.push(row);
@@ -612,14 +647,14 @@ function renderDiff(diff: DiffToken[]): HTMLElement {
   const wrap = tag("div");
   const legend = tag("p", "legend");
   for (const [state, meaning] of DIFF_LEGEND) {
-    legend.append(tag("span", `tok tok-${state}`, `${state}: ${meaning}`));
+    legend.append(tag("span", `tok tok-${state}`, `${state}: ${t(meaning)}`));
   }
   const body = tag("p", "diff");
   for (const token of diff) {
     const word = token.s === "missing" && token.expected ? token.expected : token.w;
     const span = tag("span", `tok tok-${token.s}`, `${word} `);
     if (token.expected && token.s !== "missing") {
-      span.title = `expected: ${token.expected}`;
+      span.title = t("expected_word", { word: token.expected });
     }
     body.append(span);
   }
@@ -633,7 +668,7 @@ function checkBlock(check: Check): HTMLElement {
   block.append(tag("h3", undefined, check.title));
   if (check.detail) block.append(tag("p", undefined, check.detail));
   block.append(
-    tag("p", "cite", check.citation ? check.citation : "Compared against the application record."),
+    tag("p", "cite", check.citation ? check.citation : t("record_basis")),
   );
   const diff = check.evidence?.diff as DiffToken[] | undefined;
   if (Array.isArray(diff) && diff.length > 0) block.append(renderDiff(diff));
@@ -652,12 +687,12 @@ function openReview(imageId: string): void {
   el<HTMLButtonElement>("approve-button").disabled = !decidable;
   el<HTMLButtonElement>("reject-button").disabled = !decidable;
 
-  el("review-title").textContent = `Review ${result.filename}`;
+  el("review-title").textContent = t("review_file", { filename: result.filename });
   el("dialog-status").textContent = !decidable
     ? (result.error as string)
     : target
-      ? `You are reviewing: ${target.title}`
-      : "Every check passed. Approving records your agreement.";
+      ? t("reviewing_check", { title: target.title })
+      : t("all_passed");
   body.replaceChildren();
 
   const grid = tag("div", "review-grid");
@@ -665,14 +700,19 @@ function openReview(imageId: string): void {
   const cropKind = target?.crop ?? "full";
   crop.className = "crop";
   crop.src = `/api/images/${imageId}/crop/${cropKind}`;
-  crop.alt = `Region of ${result.filename} that the check was measured on`;
+  crop.alt = t("crop_alt", { filename: result.filename });
   grid.append(crop);
 
   const expected = tag("div");
-  expected.append(tag("h3", undefined, "Statement required by 27 CFR 16.21"));
+  expected.append(tag("h3", undefined, t("statute_heading")));
+  expected.append(tag("p", "hint", t("statute_note")));
   // The statute is prefetched at startup so opening the dialog never waits on the
   // network; on the rare miss the check blocks below still carry the expected words.
-  if (statuteText) expected.append(tag("p", "diff", statuteText));
+  if (statuteText) {
+    const quote = tag("p", "diff statute-quote", statuteText);
+    quote.setAttribute("dir", "ltr");
+    expected.append(quote);
+  }
   grid.append(expected);
   body.append(grid);
 
@@ -687,7 +727,7 @@ function openReview(imageId: string): void {
   }
   if (result.pass2_reason) {
     body.append(
-      tag("p", "hint", `Read a second time at higher magnification: ${result.pass2_reason}.`),
+      tag("p", "hint", t("pass2_reason", { reason: result.pass2_reason })),
     );
   }
   if (result.low_confidence) {
@@ -695,8 +735,7 @@ function openReview(imageId: string): void {
       tag(
         "p",
         "hint",
-        "This image was checked in reduced mode — the slower verification pass was " +
-          "skipped to stay inside the time budget, so no rejection is reported.",
+        t("reduced_mode"),
       ),
     );
   }
@@ -716,7 +755,7 @@ async function adjudicate(decision: "confirm" | "reject"): Promise<void> {
     await postJSON(`/api/images/${imageId}/adjudicate`, { check_id: checkId, decision });
   } catch (err) {
     el("dialog-status").textContent =
-      err instanceof Error ? err.message : "Could not record that decision.";
+      err instanceof Error ? err.message : t("decision_failed");
     return;
   }
   // Close first (the native focus restore targets the old Review button while it is
@@ -757,7 +796,27 @@ function resumePreviousBatch(): void {
   beginBatch(stored, 0);
 }
 
+function wireSwitcher(): void {
+  const select = document.getElementById("lang-select") as HTMLSelectElement | null;
+  if (!select) return;
+  select.addEventListener("change", () => {
+    const next = select.value || "/";
+    if (next !== window.location.pathname) window.location.assign(next);
+  });
+}
+
+async function loadCatalog(): Promise<void> {
+  const locale = document.documentElement.lang || "en";
+  try {
+    I18N = await getJSON<Record<string, string>>(`/i18n/${encodeURIComponent(locale)}.json`);
+  } catch {
+    I18N = {};
+  }
+}
+
 function main(): void {
+  wireSwitcher();
+  if (!document.getElementById("file-input")) return;
   wireFileInputs();
   wireFilters();
   wireDialog();
@@ -771,4 +830,4 @@ function main(): void {
   resumePreviousBatch();
 }
 
-main();
+void loadCatalog().then(main);

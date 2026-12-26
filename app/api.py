@@ -20,12 +20,19 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, File, Form, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 
-from . import __version__, db, ingest, statute
+from . import __version__, db, i18n, ingest, statute
 from .config import get_settings
 from .ingest import IngestError, batch_dir, crops_dir, db_path
 from .purge import purge
@@ -211,7 +218,9 @@ async def ingest_error(_request: Request, exc: IngestError) -> JSONResponse:
 async def http_error(request: Request, exc: HTTPException) -> Response:
     page = STATIC_DIR / "404.html"
     if exc.status_code == 404 and not request.url.path.startswith("/api/") and page.is_file():
-        return FileResponse(page, status_code=404)
+        prefix = request.url.path.strip("/").split("/", 1)[0]
+        locale = i18n.canonical_locale(prefix) or "en"
+        return HTMLResponse(i18n.render_page("404.html", locale), status_code=404)
     return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
 
 
@@ -219,8 +228,34 @@ async def http_error(request: Request, exc: HTTPException) -> Response:
 def index() -> Response:
     page = STATIC_DIR / "index.html"
     if page.is_file():
-        return FileResponse(page)
+        return HTMLResponse(i18n.render_page("index.html", "en"))
     return PlainTextResponse("labelcheck is running. The frontend has not been built yet.\n")
+
+
+@app.get("/i18n/{code}.json")
+def locale_catalog(code: str) -> Response:
+    locale = i18n.canonical_locale(code)
+    if locale is None:
+        raise fail(404, "Not found.")
+    path = i18n.I18N_DIR / f"{locale}.json"
+    if not path.is_file():
+        raise fail(404, "Not found.")
+    return FileResponse(path, media_type="application/json")
+
+
+@app.get("/sitemap.xml")
+def sitemap() -> Response:
+    return Response(i18n.sitemap_xml(), media_type="application/xml")
+
+
+@app.get("/llms.txt")
+def llms() -> Response:
+    return PlainTextResponse(i18n.llms_txt())
+
+
+@app.get("/index.json")
+def index_mirror() -> dict:
+    return i18n.index_json()
 
 
 @app.get("/healthz")
@@ -493,9 +528,23 @@ if (STATIC_DIR / "dist").is_dir():
     app.mount("/assets", StaticFiles(directory=STATIC_DIR / "dist"), name="assets")
 
 
+@app.get("/{name}/")
+def locale_index(name: str) -> Response:
+    code = i18n.canonical_locale(name)
+    if code is None:
+        raise fail(404, "Not found.")
+    if code == "en":
+        return RedirectResponse("/", status_code=308)
+    return HTMLResponse(i18n.render_page("index.html", code))
+
+
 @app.get("/{name}")
 def root_file(name: str) -> Response:
     # The handful of files §9.3 requires at the site root, served from disk, never a CDN.
-    if name not in ROOT_FILES or not (STATIC_DIR / name).is_file():
-        raise fail(404, "Not found.")
-    return FileResponse(STATIC_DIR / name)
+    if name in ROOT_FILES and (STATIC_DIR / name).is_file():
+        return FileResponse(STATIC_DIR / name)
+    code = i18n.canonical_locale(name)
+    if code is not None:
+        target = "/" if code == "en" else f"/{code}/"
+        return RedirectResponse(target, status_code=308)
+    raise fail(404, "Not found.")
